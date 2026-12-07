@@ -126,7 +126,7 @@ def Poisson_matrix(N1, N2, h1, h2, problem):
     N = N1 * N2
     # Sparse format for A
     ####### To be made: ##########
-    A = lil_matrix((N, N))
+    A = sp.lil_matrix((N, N))
     ax = 1 / h1**2
     ay = 1 / h2**2
     for j in range(N2):
@@ -144,13 +144,13 @@ def Poisson_matrix(N1, N2, h1, h2, problem):
                 # Dirichlet condition: phi = 0 at outlet
                 A[k, k] -= 2*ax
                 # South neighbor
-                if j > 0:
-                    A[k, k-N1] = ay
-                    A[k, k] -= ay
-                # North neighbor
-                if j < N2-1:
-                    A[k, k+N1] = ay
-                    A[k, k] -= ay
+            if j > 0:
+                A[k, k-N1] = ay
+                A[k, k] -= ay
+            # North neighbor
+            if j < N2-1:
+                A[k, k+N1] = ay
+                A[k, k] -= ay
         # Remove the constant null space for the cavity
         if problem == "cavity":
             A[0, :] = 0.0
@@ -300,91 +300,88 @@ def create_poisson_solver(N1, N2, h1, h2, problem):
     return solve_poisson
 
 
-        
-
-
-
-
-
 ######################## Main ########################
 
-def main():
+def main1():
     L = 12.0
     H = 4.0
     N1 = 100
     N2 = 100
     U = 1.0
-    problem = "cavity"
-
+    problem = 'cavity'
+    consmass = conservation_of_mass(L, H, N1, N2)
     h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
     p = np.zeros_like(Xp)
     u = np.zeros_like(Xu)
     v = np.zeros_like(Xv)
 
-    # 2. Beräkna spökvärden och samtliga operatorer
-    ug, vg = ghost_values(u, v, U, problem)
     DIV = divergence(u, v, h1, h2)
+    ug, vg = ghost_values(u, v, U, problem)
     px, py = pressure_gradient(p, h1, h2)
     Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
     Cu, Cv = convection(u, v, ug, vg, h1, h2)
 
     # 3. Verifiera dimensioner
-    print("--- Dimensions ---")
-    print(f"u:\n  Shape: {u.shape}  px:  {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n")
-    print(f"v:\n  Shape: {v.shape}  py:  {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n")
-    print(f"p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})\n")
+    print('########## Dimensions ##########')
+    print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n')
+    print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
+    print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
 
     # 4. Verifiera att värdena hamnar på rätt grid-positioner (jämför med analytiskt facit)
-    print("\n--- MAXFEL MOT ANALYTISK DERIVATA ---")
-    print("Divergens (ska vara 2*Yp):", np.max(np.abs(DIV - 2.0 * Yp)))
-    print("Tryckgradient px (ska vara 2):", np.max(np.abs(px - 2.0)))
-    print("Tryckgradient py (ska vara 3):", np.max(np.abs(py - 3.0)))
+
+    print('\nDivergence (2*Yp):', np.max(np.abs(DIV - 2.0 * Yp)))
+    print('\nPressure gradient px (2):', np.max(np.abs(px - 2.0)))
+    print('\nPressure gradient py (3):', np.max(np.abs(py - 3.0)))
 
     # Inre punkter för u och v (utan randpåverkan från ghost_values)
     Xu_in, Yu_in = Xu[1:-1, :], Yu[1:-1, :]
     Xv_in, Yv_in = Xv[:, 1:-1], Yv[:, 1:-1]
 
-    print("Laplacian Lu i y-inre (ska vara 4):", np.max(np.abs(Lu[:, 1:-1] - 4.0)))
-    print("Laplacian Lv i x-inre (ska vara 2):", np.max(np.abs(Lv[1:-1, :] - 2.0)))
+    print('\nLaplacian Lu: (4):', np.max(np.abs(Lu[:, 1:-1] - 4.0)))
+    print('\nLaplacian Lv: (2):', np.max(np.abs(Lv[1:-1, :] - 2.0)))
 
     Cu_exact = u[1:-1, :] * (2.0 * Xu_in) + (-2.0 * Xu_in * Yu_in + Yu_in**2) * (2.0 * Yu_in)
     Cv_exact = (Xv_in**2 + Yv_in**2) * (-2.0 * Yv_in) + v[:, 1:-1] * (-2.0 * Xv_in + 2.0 * Yv_in)
 
-    print("Konvektion Cu i y-inre:", np.max(np.abs(Cu[:, 1:-1] - Cu_exact[:, 1:-1])))
-    print("Konvektion Cv i x-inre:", np.max(np.abs(Cv[1:-1, :] - Cv_exact[1:-1, :])))
+    print('\nConvection Cu:', np.max(np.abs(Cu[:, 1:-1] - Cu_exact[:, 1:-1])))
+    print('\nConvektion Cv:', np.max(np.abs(Cv[1:-1, :] - Cv_exact[1:-1, :])))
 
-"""
-def mainn():
-    # Lid-driven cavity vid Re = 100 (L = H = 1, U = 1, rho = 1, nu = 0.01)
-    u, v, p, Xp, Yp, Xu, Yu, Xv, Yv = solve_navier_stokes(
-        L=1.0, H=1.0, N1=50, N2=50, T=10.0, U=1.0, rho=1.0, nu=0.01, problem="cavity"
+def main2():
+    L = 1.0
+    H = 1.0
+    N1 = 10
+    N2 = 10
+    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+
+    # Bygg matrisen och för-faktorisera med LU-faktorisering (snabbt!)
+    A = Poisson_matrix(N1, N2, h1, h2, problem='cavity')
+    lu_solver = spla.splu(A)
+    solve_poisson = lambda rhs: lu_solver.solve(rhs)
+
+    # Skapa ett slumpmässigt (icke-divergensfritt) hastighetsfält på inre punkter
+    rng = np.random.default_rng(42)
+    us = np.zeros((N1 + 1, N2))
+    vs = np.zeros((N1, N2 + 1))
+    us[1:-1, :] = rng.standard_normal((N1 - 1, N2))
+    vs[:, 1:-1] = rng.standard_normal((N1, N2 - 1))
+    p = np.zeros((N1, N2))
+
+    # Kör ett projektionssteg (utan ta bort den tomma inre solve_possion först!)
+    # Notera: Se till att ta bort 'def solve_possion(rhs):' inuti projection_step
+    un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U=1.0, 
+                                                    rho=1.0, nu=0.01, dt=0.01, 
+                                                    solve_poisson=solve_poisson, problem='cavity'
     )
 
-    # Interpolera u och v till cellcentrum (Xp, Yp) för plottning
-    u_center = 0.5 * (u[:-1, :] + u[1:, :])
-    v_center = 0.5 * (v[:, :-1] + v[:, 1:])
-    speed = np.sqrt(u_center**2 + v_center**2)
+    print(f'Divergance before:  {np.max(np.abs(div_star)):.2e}')
+    print(f'Divergence after: {np.max(np.abs(div_new)):.2e}')
+    assert np.max(np.abs(div_new)) < 1e-12, 'Divergence is zero'
+  
 
-    plt.figure(figsize=(6, 5))
-    plt.contourf(Xp, Yp, speed, levels=30, cmap="viridis")
-    plt.colorbar(label="Hastighetsbelopp |u|")
-    plt.streamplot(Xp.T, Yp.T, u_center.T, v_center.T, color="white", density=1.2)
-    plt.title("Lid-driven cavity (Re = 100)")
-    plt.xlabel("x")
-    plt.ylabel("y")
-    plt.axis("equal")
-    plt.tight_layout()
-    plt.show()
-"""
-def main1():
-    L = 12.0
-    H = 4.0
-    N1 = 100
-    N2 = 100
-    consmass = conservation_of_mass(L, H, N1, N2)
-    projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
-    return 
+
+    
+     
 
 
 
@@ -392,7 +389,6 @@ def main1():
 
 
 if __name__ == "__main__":
-    # main()
-    # mainn()
-    main1()
+    # main1()
+    main2()
 
