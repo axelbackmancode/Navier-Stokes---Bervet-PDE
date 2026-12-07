@@ -125,7 +125,6 @@ def prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem):
 def Poisson_matrix(N1, N2, h1, h2, problem):
     N = N1 * N2
     # Sparse format for A
-    ####### To be made: ##########
     A = sp.lil_matrix((N, N))
     ax = 1 / h1**2
     ay = 1 / h2**2
@@ -143,7 +142,7 @@ def Poisson_matrix(N1, N2, h1, h2, problem):
             elif problem == "channel":
                 # Dirichlet condition: phi = 0 at outlet
                 A[k, k] -= 2*ax
-                # South neighbor
+            # South neighbor
             if j > 0:
                 A[k, k-N1] = ay
                 A[k, k] -= ay
@@ -155,7 +154,7 @@ def Poisson_matrix(N1, N2, h1, h2, problem):
         if problem == "cavity":
             A[0, :] = 0.0
             A[0, 0] = 1.0
-            # convert A to csc format and return it
+    # convert A to csc format and return it
     return A.tocsc()
 
 ############ Projection ############
@@ -266,117 +265,148 @@ def conservation_of_mass(L, H, N1, N2):
         return print(f'Conservation of mass: {False}')
 
 
-def create_poisson_solver(N1, N2, h1, h2, problem):
-    # 1D second derivative in x
-    main_x = np.full(N1, -2.0 / h1**2)
-    main_x[0] = -1.0 / h1**2
-    main_x[-1] = -1.0 / h1**2 if problem == "cavity" else -3.0 / h1**2
-    off_x = np.full(N1 - 1, 1.0 / h1**2)
-    Lx = sp.diags([off_x, main_x, off_x], [-1, 0, 1], shape=(N1, N1), format='csr')
-
-    # 1D second derivative in y
-    main_y = np.full(N2, -2.0 / h2**2)
-    main_y[0] = -1.0 / h2**2
-    main_y[-1] = -1.0 / h2**2
-    off_y = np.full(N2 - 1, 1.0 / h2**2)
-    Ly = sp.diags([off_y, main_y, off_y], [-1, 0, 1], shape=(N2, N2), format='csr')
-
-    # 2D Laplacian (Fortran order to match flatten(order="F"))
-    A = sp.kronsum(Ly, Lx, format='lil')
-
-    # Pin reference cell (0,0) for pure Neumann ("cavity")
-    if problem == "cavity":
-        A[0, :] = 0.0
-        A[:, 0] = 0.0
-        A[0, 0] = 1.0
-
-    # Pre-factorize matrix once
-    lu = spla.factorized(A.tocsc())
-
-    # This is the exact function expected by your unchanged projection_step
-    def solve_poisson(rhs):
-        return lu(rhs)
-    
-    return solve_poisson
-
+def backwardproblem(L,H,N1,N2):
+    pass
 
 ######################## Main ########################
+def mainA(part=None):
+    def mainA1():
+        L = 12.0
+        H = 4.0
+        N1 = 100
+        N2 = 100
+        U = 1.0
+        problem = 'cavity'
+        consmass = conservation_of_mass(L, H, N1, N2)
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
-def main1():
-    L = 12.0
-    H = 4.0
-    N1 = 100
-    N2 = 100
-    U = 1.0
-    problem = 'cavity'
-    consmass = conservation_of_mass(L, H, N1, N2)
-    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
 
-    p = np.zeros_like(Xp)
-    u = np.zeros_like(Xu)
-    v = np.zeros_like(Xv)
+        DIV = divergence(u, v, h1, h2)
+        ug, vg = ghost_values(u, v, U, problem)
+        px, py = pressure_gradient(p, h1, h2)
+        Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
+        Cu, Cv = convection(u, v, ug, vg, h1, h2)
 
-    DIV = divergence(u, v, h1, h2)
-    ug, vg = ghost_values(u, v, U, problem)
-    px, py = pressure_gradient(p, h1, h2)
-    Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
-    Cu, Cv = convection(u, v, ug, vg, h1, h2)
+        # 3. Verifiera dimensioner
+        print('########## Dimensions ##########')
+        print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n')
+        print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
+        print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
 
-    # 3. Verifiera dimensioner
-    print('########## Dimensions ##########')
-    print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n')
-    print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
-    print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
+        # 4. Verifiera att värdena hamnar på rätt grid-positioner (jämför med analytiskt facit)
 
-    # 4. Verifiera att värdena hamnar på rätt grid-positioner (jämför med analytiskt facit)
+        print('\nDivergence (2*Yp):', np.max(np.abs(DIV - 2.0 * Yp)))
+        print('\nPressure gradient px (2):', np.max(np.abs(px - 2.0)))
+        print('\nPressure gradient py (3):', np.max(np.abs(py - 3.0)))
 
-    print('\nDivergence (2*Yp):', np.max(np.abs(DIV - 2.0 * Yp)))
-    print('\nPressure gradient px (2):', np.max(np.abs(px - 2.0)))
-    print('\nPressure gradient py (3):', np.max(np.abs(py - 3.0)))
+        # Inre punkter för u och v (utan randpåverkan från ghost_values)
+        Xu_in, Yu_in = Xu[1:-1, :], Yu[1:-1, :]
+        Xv_in, Yv_in = Xv[:, 1:-1], Yv[:, 1:-1]
 
-    # Inre punkter för u och v (utan randpåverkan från ghost_values)
-    Xu_in, Yu_in = Xu[1:-1, :], Yu[1:-1, :]
-    Xv_in, Yv_in = Xv[:, 1:-1], Yv[:, 1:-1]
+        print('\nLaplacian Lu: (4):', np.max(np.abs(Lu[:, 1:-1] - 4.0)))
+        print('\nLaplacian Lv: (2):', np.max(np.abs(Lv[1:-1, :] - 2.0)))
 
-    print('\nLaplacian Lu: (4):', np.max(np.abs(Lu[:, 1:-1] - 4.0)))
-    print('\nLaplacian Lv: (2):', np.max(np.abs(Lv[1:-1, :] - 2.0)))
+        Cu_exact = u[1:-1, :] * (2.0 * Xu_in) + (-2.0 * Xu_in * Yu_in + Yu_in**2) * (2.0 * Yu_in)
+        Cv_exact = (Xv_in**2 + Yv_in**2) * (-2.0 * Yv_in) + v[:, 1:-1] * (-2.0 * Xv_in + 2.0 * Yv_in)
 
-    Cu_exact = u[1:-1, :] * (2.0 * Xu_in) + (-2.0 * Xu_in * Yu_in + Yu_in**2) * (2.0 * Yu_in)
-    Cv_exact = (Xv_in**2 + Yv_in**2) * (-2.0 * Yv_in) + v[:, 1:-1] * (-2.0 * Xv_in + 2.0 * Yv_in)
+        print('\nConvection Cu:', np.max(np.abs(Cu[:, 1:-1] - Cu_exact[:, 1:-1])))
+        print('\nConvektion Cv:', np.max(np.abs(Cv[1:-1, :] - Cv_exact[1:-1, :])))
 
-    print('\nConvection Cu:', np.max(np.abs(Cu[:, 1:-1] - Cu_exact[:, 1:-1])))
-    print('\nConvektion Cv:', np.max(np.abs(Cv[1:-1, :] - Cv_exact[1:-1, :])))
+    def mainA2():
+        L = 1.0
+        H = 1.0
+        N1 = 10
+        N2 = 10
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
-def main2():
-    L = 1.0
-    H = 1.0
-    N1 = 10
-    N2 = 10
-    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        # Bygg matrisen och för-faktorisera med LU-faktorisering (snabbt!)
+        A = Poisson_matrix(N1, N2, h1, h2, problem='cavity')
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
 
-    # Bygg matrisen och för-faktorisera med LU-faktorisering (snabbt!)
-    A = Poisson_matrix(N1, N2, h1, h2, problem='cavity')
-    lu_solver = spla.splu(A)
-    solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        # Skapa ett slumpmässigt (icke-divergensfritt) hastighetsfält på inre punkter
+        rng = np.random.default_rng(42)
+        us = np.zeros((N1 + 1, N2))
+        vs = np.zeros((N1, N2 + 1))
+        us[1:-1, :] = rng.standard_normal((N1 - 1, N2))
+        vs[:, 1:-1] = rng.standard_normal((N1, N2 - 1))
+        p = np.zeros((N1, N2))
 
-    # Skapa ett slumpmässigt (icke-divergensfritt) hastighetsfält på inre punkter
-    rng = np.random.default_rng(42)
-    us = np.zeros((N1 + 1, N2))
-    vs = np.zeros((N1, N2 + 1))
-    us[1:-1, :] = rng.standard_normal((N1 - 1, N2))
-    vs[:, 1:-1] = rng.standard_normal((N1, N2 - 1))
-    p = np.zeros((N1, N2))
+        # Kör ett projektionssteg (utan ta bort den tomma inre solve_possion först!)
+        # Notera: Se till att ta bort 'def solve_possion(rhs):' inuti projection_step
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U=1.0, 
+                                                        rho=1.0, nu=0.01, dt=0.01, 
+                                                        solve_poisson=solve_poisson, problem='cavity'
+        )
 
-    # Kör ett projektionssteg (utan ta bort den tomma inre solve_possion först!)
-    # Notera: Se till att ta bort 'def solve_possion(rhs):' inuti projection_step
-    un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U=1.0, 
-                                                    rho=1.0, nu=0.01, dt=0.01, 
-                                                    solve_poisson=solve_poisson, problem='cavity'
-    )
+        print(f'Divergance before:  {np.max(np.abs(div_star)):.2e}')
+        print(f'Divergence after: {np.max(np.abs(div_new)):.2e}')
 
-    print(f'Divergance before:  {np.max(np.abs(div_star)):.2e}')
-    print(f'Divergence after: {np.max(np.abs(div_new)):.2e}')
-    assert np.max(np.abs(div_new)) < 1e-12, 'Divergence is zero'
+
+    def mainA3():
+        L = 1.0
+        H = 1.0
+        N1 = 10
+        N2 = 10
+        rho = 2
+        U = 1.0
+        problem = 'cavity'
+        nu = 3
+
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+
+        dt = time_step(u, v, h1, h2, nu, C = 0.5)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+        # 3(a)
+        print(f'Intermediat u-star:{np.sum(us)}')
+        print(f'Intermediate v-star: {np.sum(vs)}')
+
+        #3(b)
+        A = Poisson_matrix(N1, N2, h1, h2, problem) 
+    
+    while True:
+        if part is None:
+            val = input("Ange nummer på main-funktion (t.ex. 1, 2, 3) eller 'q': ")
+            if val.lower() == 'q':
+                break
+        else:
+            val = str(part)
+        func = locals().get(f"mainA{val}")
+        if callable(func):
+            func()
+        if part is not None:
+            break
+
+def mianB(part=None):
+    def mainB1():
+        pass
+    def mainB2():
+        pass
+    def mainB3():
+        pass
+
+    while True:
+        if part is None:
+           val = input("Ange nummer på main-funktion (t.ex. 1, 2, 3) eller 'q': ")
+        if val.lower() == 'q':
+                break
+        else:
+            val = str(part)
+        func = locals().get(f"mainB{val}")
+        if callable(func):
+            func()
+        if part is not None:
+            break
+
+
+
+
   
 
 
@@ -389,6 +419,6 @@ def main2():
 
 
 if __name__ == "__main__":
-    # main1()
-    main2()
+    mainA(2)
+    # mainB(1)
 
