@@ -1,0 +1,398 @@
+import numpy as np 
+import matplotlib.pyplot as plt
+import matplotlib.patches as Patch
+# from scipy.sparse import diags, eye, kron
+import scipy.sparse as sp
+# from scipy.sparse.linalg import splu
+import scipy.sparse.linalg as spla
+
+
+########### Comp grid ############
+def MAC_grid(L, H, N1, N2):
+    h1 = L/N1
+    h2 = H/N2
+
+    xf = np.linspace(0,L, N1+1)
+    yf = np.linspace(0,H,N2+1 )
+
+    xc = (xf[:-1]+xf[1:])/2
+    yc = (yf[:-1]+yf[1:])/2
+
+    Xp, Yp = np.meshgrid(xc,yc, indexing='ij')
+    Xu, Yu = np.meshgrid(xf, yc, indexing='ij')
+    Xv, Yv = np.meshgrid(xc, yf, indexing='ij')
+
+    return h1, h2, Xp, Yp, Xu, Yu, Xv, Yv
+
+############ finite differnec formulas ############
+def pressure_gradient(p,h1,h2):
+    px = (p[1:,:] - p[:-1, :])/h1
+    py = (p[:,1:]-p[:,:-1])/h2
+    return px, py
+
+############ diffusion term ############
+def laplacian(u,v,ug,vg, h1,h2):
+    uxx = (u[2:,:]-2*u[1:-1,:]+u[:-2,:])/h1**2
+    uyy = (ug[1:-1,2:]-2*ug[1:-1, 1:-1]+ug[1:-1,:-2])/h2**2
+    vxx = (vg[2:,1:-1]-2*vg[1:-1,1:-1]+vg[:-2,1:-1])/h1**2
+    vyy = (v[:,2:]-2*v[:,1:-1]+v[:,:-2])/h2**2
+    return uxx + uyy, vxx + vyy
+
+############ Convection ############
+def convection(u,v,ug,vg, h1,h2):
+    ux = (u[2:,:] - u[:-2,:]) / (2*h1)
+    uy = (ug[1:-1,2:] - ug[1:-1,:-2]) / (2*h2)
+
+    v_at_uloc = 0.25 * (v[:-1,:-1]+v[:-1,1:]+v[1:,:-1]+v[1:,1:])
+    Cu = u[1:-1,:]*ux + v_at_uloc*uy
+
+    vx = (vg[2:,1:-1] - vg[:-2,1:-1]) / (2*h1)
+    vy = (v[:, 2:] - v[:, :-2]) / (2*h2)
+
+
+    u_at_uloc = 0.25 * (u[:-1,:-1]+u[:-1,1:]+u[1:,:-1]+u[1:,1:])
+    Cv = u_at_uloc*vx + v[:,1:-1]*vy
+
+    return Cu, Cv
+
+############ Divergence ############
+def divergence(u, v, h1, h2):
+    ux = (u[1:, :] - u[:-1, :]) / h1
+    vy = (v[:, 1:] - v[:, :-1]) / h2
+    return ux + vy
+
+############ Velocity BC ############
+def velocity_BC(u, v, H, U, problem, predictor = False):
+    N2 = u.shape[1]
+    v[:, 0] = 0.0
+    v[:, -1] = 0.0
+    if problem == "cavity":
+        u[0, :] = 0.0
+        u[-1, :] = 0.0
+
+    elif problem == "channel":
+        y = (np.arange(N2) + 0.5) * H / N2
+        u[0, :] = 4 * U * (y / H) * (1 - y / H)
+        if predictor:
+            u[-1, :] = u[-2, :]
+
+
+############ Ghost values ############
+def ghost_values(u, v, U, problem):
+    N1 = v.shape[0]
+    N2 = u.shape[1]
+    ug = np.zeros((N1 + 1, N2 + 2))
+    ug[:, 1:-1] = u
+    vg = np.zeros((N1 + 2, N2 + 1))
+    vg[1:-1, :] = v
+    ug[:, 0] = -u[:, 0]
+    vg[0, :] = -v[0, :]
+
+    if problem == "cavity":
+        ug[:, -1] = 2 * U - u[:, -1]
+        vg[-1, :] = -v[-1, :]
+
+    elif problem == "channel":
+        ug[:, -1] = -u[:, -1]
+        vg[-1, :] = v[-1, :]
+
+    return ug, vg
+
+############ Predstep. ############
+def prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem):
+    N1, N2 = p.shape
+    # -------------------------------------------------
+    # Step 1: Evaluate spatial differential operators
+    # -------------------------------------------------
+
+    ug, vg = ghost_values(u, v, U, problem)
+    Cu, Cv = convection(u, v, ug, vg, h1, h2)
+    Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
+    px, py = pressure_gradient(p, h1, h2)
+    # -------------------------------------------------
+    # Step 2: Prediction
+    # -------------------------------------------------
+    us = u.copy()
+    vs = v.copy()
+    us[1:-1, :] = u[1:-1, :] + dt * (-Cu - px/rho + nu*Lu)
+    vs[:, 1:-1] = v[:, 1:-1] + dt * (-Cv - py/rho + nu*Lv)
+    # Impose boundary conditions on predicted velocities
+    velocity_BC(us, vs, H, U, problem, predictor = True)
+    return us, vs
+
+
+############ Poisson ############
+def Poisson_matrix(N1, N2, h1, h2, problem):
+    N = N1 * N2
+    # Sparse format for A
+    ####### To be made: ##########
+    A = lil_matrix((N, N))
+    ax = 1 / h1**2
+    ay = 1 / h2**2
+    for j in range(N2):
+        for i in range(N1):
+            k = i + N1*j
+            # West neighbor
+            if i > 0:
+                A[k, k-1] = ax
+                A[k, k] -= ax
+            # East neighbor
+            if i < N1-1:
+                A[k, k+1] = ax
+                A[k, k] -= ax
+            elif problem == "channel":
+                # Dirichlet condition: phi = 0 at outlet
+                A[k, k] -= 2*ax
+                # South neighbor
+                if j > 0:
+                    A[k, k-N1] = ay
+                    A[k, k] -= ay
+                # North neighbor
+                if j < N2-1:
+                    A[k, k+N1] = ay
+                    A[k, k] -= ay
+        # Remove the constant null space for the cavity
+        if problem == "cavity":
+            A[0, :] = 0.0
+            A[0, 0] = 1.0
+            # convert A to csc format and return it
+    return A.tocsc()
+
+############ Projection ############
+def projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem):
+    N1, N2 = p.shape
+    # Divergence before projection
+    div_star = divergence(us, vs, h1, h2)
+    # -------------------------------------------------
+    # Solving Poisson equation
+    # -------------------------------------------------
+    b = (rho/dt) * div_star
+    # Convert the 2D array to a vector
+    rhs = b.flatten(order="F")
+    # Pressure reference for pure Neumann conditions
+    if problem == "cavity":
+        rhs[0] = 0.0
+    # Solve the Poisson equation
+    phi = solve_poisson(rhs)
+    # Convert the solution back to a 2D array
+    phi = phi.reshape((N1, N2), order="F")
+    # -------------------------------------------------
+    # Velocity correction
+    # -------------------------------------------------
+    phix, phiy = pressure_gradient(phi, h1, h2)
+    un = us.copy()
+    vn = vs.copy()
+    un[1:-1, :] = us[1:-1, :] - (dt/rho)*phix
+    vn[:, 1:-1] = vs[:, 1:-1] - (dt/rho)*phiy
+    # Correct the outlet normal velocity
+    if problem == "channel":
+        un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
+    # Preserve prescribed normal velocities
+    velocity_BC(un, vn, H, U, problem, predictor = False)
+    # -------------------------------------------------
+    # Pressure update
+    # -------------------------------------------------
+    pn = p + phi
+    # Divergence after projection
+    div_new = divergence(un, vn, h1, h2)
+    return un, vn, pn, div_star, div_new
+
+
+########### Time step ############
+def time_step(u, v, h1, h2, nu, C = 0.5):
+    umax = np.max(np.abs(u))
+    vmax = np.max(np.abs(v))
+    # Convective restriction
+    speed = umax/h1 + vmax/h2
+    dt_conv = 1/speed if speed > 0 else np.inf
+    # Diffusive restriction
+    dt_diff = 1 / (2*nu*(1/h1**2 + 1/h2**2))
+    # Additional convection-diffusion restriction
+    speed2 = umax**2 + vmax**2
+    dt_cd = 2*nu/speed2 if speed2 > 0 else np.inf
+    dt = C * min(dt_conv, dt_diff, dt_cd)
+    return dt
+
+
+"""
+def solve_navier_stokes(L, H, N1, N2, T, U, rho, nu, problem="cavity", C=0.5):
+    # 1. Skapa beräkningsnätet
+    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+    # 2. Initiera hastighets- och tryckfält
+    u = np.zeros(Xu.shape)
+    v = np.zeros(Xv.shape)
+    p = np.zeros(Xp.shape)
+    # Sätt initiala randvillkor (t.ex. inflödesprofilen för "channel")
+    velocity_BC(u, v, H, U, problem, predictor=False)
+    # 3. Bygg och faktorisera Poisson-matrisen EN gång före tidsloopen
+    A = Poisson_matrix(N1, N2, h1, h2, problem)
+    lu = splu(A)
+    solve_poisson = lambda rhs: lu.solve(rhs)
+    # 4. Tidsloop (Chorin's projektionsmetod)
+    t = 0.0
+    step = 0
+    while t < T:
+        dt = time_step(u, v, h1, h2, nu, C=C)
+        # Se till att sista steget landar exakt på sluttiden T
+        if t + dt > T:
+            dt = T - t
+        # Steg A: Prediktorsteg (advektion + diffusion + gammalt tryck)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+        # Steg B: Projektionssteg (lös Poisson och gör hastighetsfältet divergensfritt)
+        u, v, p, div_star, div_new = projection_step(
+            us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
+        )
+        t += dt
+        step += 1
+
+        if step % 100 == 0 or t >= T:
+            print(f"Steg {step:4d} | t = {t:.3f} | max|div_new| = {np.max(np.abs(div_new)):.2e}")
+
+    return u, v, p, Xp, Yp, Xu, Yu, Xv, Yv
+
+"""
+
+def conservation_of_mass(L, H, N1, N2):
+    
+    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+    # p = np.zeros_like(Xp)
+    u = np.zeros_like(Xu)
+    v = np.zeros_like(Xv)
+    DIV = divergence(u, v, h1, h2)
+    mass = np.sum(DIV)*h1*h2
+    if mass == 0:
+        return print(f'Conservation of mass: {True}')
+    else:
+        return print(f'Conservation of mass: {False}')
+
+
+def create_poisson_solver(N1, N2, h1, h2, problem):
+    # 1D second derivative in x
+    main_x = np.full(N1, -2.0 / h1**2)
+    main_x[0] = -1.0 / h1**2
+    main_x[-1] = -1.0 / h1**2 if problem == "cavity" else -3.0 / h1**2
+    off_x = np.full(N1 - 1, 1.0 / h1**2)
+    Lx = sp.diags([off_x, main_x, off_x], [-1, 0, 1], shape=(N1, N1), format='csr')
+
+    # 1D second derivative in y
+    main_y = np.full(N2, -2.0 / h2**2)
+    main_y[0] = -1.0 / h2**2
+    main_y[-1] = -1.0 / h2**2
+    off_y = np.full(N2 - 1, 1.0 / h2**2)
+    Ly = sp.diags([off_y, main_y, off_y], [-1, 0, 1], shape=(N2, N2), format='csr')
+
+    # 2D Laplacian (Fortran order to match flatten(order="F"))
+    A = sp.kronsum(Ly, Lx, format='lil')
+
+    # Pin reference cell (0,0) for pure Neumann ("cavity")
+    if problem == "cavity":
+        A[0, :] = 0.0
+        A[:, 0] = 0.0
+        A[0, 0] = 1.0
+
+    # Pre-factorize matrix once
+    lu = spla.factorized(A.tocsc())
+
+    # This is the exact function expected by your unchanged projection_step
+    def solve_poisson(rhs):
+        return lu(rhs)
+    
+    return solve_poisson
+
+
+        
+
+
+
+
+
+######################## Main ########################
+
+def main():
+    L = 12.0
+    H = 4.0
+    N1 = 100
+    N2 = 100
+    U = 1.0
+    problem = "cavity"
+
+    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+
+    p = np.zeros_like(Xp)
+    u = np.zeros_like(Xu)
+    v = np.zeros_like(Xv)
+
+    # 2. Beräkna spökvärden och samtliga operatorer
+    ug, vg = ghost_values(u, v, U, problem)
+    DIV = divergence(u, v, h1, h2)
+    px, py = pressure_gradient(p, h1, h2)
+    Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
+    Cu, Cv = convection(u, v, ug, vg, h1, h2)
+
+    # 3. Verifiera dimensioner
+    print("--- Dimensions ---")
+    print(f"u:\n  Shape: {u.shape}  px:  {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n")
+    print(f"v:\n  Shape: {v.shape}  py:  {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n")
+    print(f"p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})\n")
+
+    # 4. Verifiera att värdena hamnar på rätt grid-positioner (jämför med analytiskt facit)
+    print("\n--- MAXFEL MOT ANALYTISK DERIVATA ---")
+    print("Divergens (ska vara 2*Yp):", np.max(np.abs(DIV - 2.0 * Yp)))
+    print("Tryckgradient px (ska vara 2):", np.max(np.abs(px - 2.0)))
+    print("Tryckgradient py (ska vara 3):", np.max(np.abs(py - 3.0)))
+
+    # Inre punkter för u och v (utan randpåverkan från ghost_values)
+    Xu_in, Yu_in = Xu[1:-1, :], Yu[1:-1, :]
+    Xv_in, Yv_in = Xv[:, 1:-1], Yv[:, 1:-1]
+
+    print("Laplacian Lu i y-inre (ska vara 4):", np.max(np.abs(Lu[:, 1:-1] - 4.0)))
+    print("Laplacian Lv i x-inre (ska vara 2):", np.max(np.abs(Lv[1:-1, :] - 2.0)))
+
+    Cu_exact = u[1:-1, :] * (2.0 * Xu_in) + (-2.0 * Xu_in * Yu_in + Yu_in**2) * (2.0 * Yu_in)
+    Cv_exact = (Xv_in**2 + Yv_in**2) * (-2.0 * Yv_in) + v[:, 1:-1] * (-2.0 * Xv_in + 2.0 * Yv_in)
+
+    print("Konvektion Cu i y-inre:", np.max(np.abs(Cu[:, 1:-1] - Cu_exact[:, 1:-1])))
+    print("Konvektion Cv i x-inre:", np.max(np.abs(Cv[1:-1, :] - Cv_exact[1:-1, :])))
+
+"""
+def mainn():
+    # Lid-driven cavity vid Re = 100 (L = H = 1, U = 1, rho = 1, nu = 0.01)
+    u, v, p, Xp, Yp, Xu, Yu, Xv, Yv = solve_navier_stokes(
+        L=1.0, H=1.0, N1=50, N2=50, T=10.0, U=1.0, rho=1.0, nu=0.01, problem="cavity"
+    )
+
+    # Interpolera u och v till cellcentrum (Xp, Yp) för plottning
+    u_center = 0.5 * (u[:-1, :] + u[1:, :])
+    v_center = 0.5 * (v[:, :-1] + v[:, 1:])
+    speed = np.sqrt(u_center**2 + v_center**2)
+
+    plt.figure(figsize=(6, 5))
+    plt.contourf(Xp, Yp, speed, levels=30, cmap="viridis")
+    plt.colorbar(label="Hastighetsbelopp |u|")
+    plt.streamplot(Xp.T, Yp.T, u_center.T, v_center.T, color="white", density=1.2)
+    plt.title("Lid-driven cavity (Re = 100)")
+    plt.xlabel("x")
+    plt.ylabel("y")
+    plt.axis("equal")
+    plt.tight_layout()
+    plt.show()
+"""
+def main1():
+    L = 12.0
+    H = 4.0
+    N1 = 100
+    N2 = 100
+    consmass = conservation_of_mass(L, H, N1, N2)
+    projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+    return 
+
+
+
+
+
+
+if __name__ == "__main__":
+    # main()
+    # mainn()
+    main1()
+
