@@ -358,7 +358,7 @@ def mainA(part=None):
         rho = 2
         U = 1.0
         problem = 'cavity'
-        nu = 3
+        nu = 1
 
         h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
         p = np.zeros_like(Xp)
@@ -368,7 +368,7 @@ def mainA(part=None):
         dt = time_step(u, v, h1, h2, nu, C = 0.5)
         us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
         # 3(a)
-        print(f'Intermediat u*:{np.sum(us)}')
+        print(f'Intermediate u*:{np.sum(us)}')
         print(f'Intermediate v*: {np.sum(vs)}')
 
         #3(b)
@@ -377,21 +377,84 @@ def mainA(part=None):
         #Using lambda (higher order)function to compute faster:
         solve_poisson = lambda rhs: lu_solver.solve(rhs)
         un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+        phi = pn - p
+        print(r"Poisson Solution $\phi$ =", phi)
+
+        #3(c)
+        print(r"Correct velocity $\mathbf{u}^{n+1}$ =", un)
+        print(r"Correct velocity $\mathbf{v}^{n+1}$ =", vn)
+
+        #3(d)
+        print(r"Update the pressure$p^{n+1}$ =", pn)
+
+        uc = 0.5 * (un[:-1, :] + un[1:, :])
+        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+
+        fig, axes = plt.subplots(2, 2, figsize=(11, 9), constrained_layout=True)
+
+        #  Poisson solution phi
+        fig0 = axes[0, 0].pcolormesh(Xp, Yp, phi, shading="auto", cmap="RdBu_r")
+        fig.colorbar(fig0, ax=axes[0, 0])
+        axes[0, 0].set_title(r"Poisson Solution $\phi$")
+
+        # Velocity streamlines + magnitude
+        # fig1 = axes[0, 1].pcolormesh(Xp, Yp, np.hypot(uc, vc), shading="auto", cmap="viridis")
+        fig1 = axes[0, 1].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1)
+        # fig.colorbar(fig1, ax=axes[0, 1])
+        axes[0, 1].set_title("Streamlines & Speed")
+        axes[0, 1].set_xlim(0, L)
+        axes[0, 1].set_ylim(0, H)
+        
+
+        # Divergence before projection
+        fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, shading="auto", cmap="coolwarm")
+        fig.colorbar(fig2, ax=axes[1, 0])
+        axes[1, 0].set_title(r"Divergence Before ($\nabla \cdot \mathbf{u}^*$)")
+
+        # Divergence after projection (~1e-15)
+        fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, shading="auto", cmap="coolwarm")
+        fig.colorbar(fig3, ax=axes[1, 1])
+        axes[1, 1].set_title(r"Divergence After ($\nabla \cdot \mathbf{u}^{n+1}$)")
+
+        for ax in axes.flat:
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            ax.set_aspect("equal")
+      
+        plt.show()
+
+        """
+        ######## 3D ###########
+        phi = pn - p
+
+        fig = plt.figure(figsize=(9, 6))
+        ax = fig.add_subplot(111, projection="3d")
+
+        surf = ax.plot_surface(Xp, Yp, phi, cmap="RdBu_r", edgecolor="none", alpha=0.9)
+        ax.contourf(Xp, Yp, phi, zdir="z", offset=np.min(phi) - 0.1 * np.ptp(phi), cmap="RdBu_r", alpha=0.5)
+
+        fig.colorbar(surf, ax=ax, shrink=0.6, pad=0.1, label=r"$\phi$")
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        ax.set_zlabel(r"$\phi$")
+        ax.set_title(r"3D Surface of Poisson Solution $\phi(x, y)$")
+        plt.tight_layout()
+        plt.show()
+        """
+
+
+
     
     while True:
-        if part is None:
-            val = input("Ange nummer på main-funktion (t.ex. 1, 2, 3) eller 'q': ")
-            if val.lower() == 'q':
-                break
-        else:
-            val = str(part)
+        val = str(part)
         func = locals().get(f"mainA{val}")
         if callable(func):
             func()
         if part is not None:
             break
 
-def mianB(part=None):
+def mainB(part=None):
     def mainB1():
         pass
     def mainB2():
@@ -400,12 +463,41 @@ def mianB(part=None):
         pass
 
     while True:
-        if part is None:
-           val = input("Ange nummer på main-funktion (t.ex. 1, 2, 3) eller 'q': ")
-        if val.lower() == 'q':
-                break
-        else:
-            val = str(part)
+        val = str(part)
+        func = locals().get(f"mainB{val}")
+        if callable(func):
+            func()
+        if part is not None:
+            break
+
+
+def mainC(part=None):
+    def mainC1():
+        pass
+    def mainC2():
+        pass
+    def mainC3():
+        pass
+
+    while True:
+        val = str(part)
+        func = locals().get(f"mainB{val}")
+        if callable(func):
+            func()
+        if part is not None:
+            break
+
+
+def mainD(part=None):
+    def mainD1():
+        pass
+    def mainD2():
+        pass
+    def mainD3():
+        pass
+
+    while True:
+        val = str(part)
         func = locals().get(f"mainB{val}")
         if callable(func):
             func()
@@ -423,6 +515,8 @@ def mianB(part=None):
 
 
 if __name__ == "__main__":
-    mainA(2)
+    mainA(3)
     # mainB(1)
+    # mainC()
+    # mainD()
 
