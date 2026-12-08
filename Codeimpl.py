@@ -389,25 +389,6 @@ def mainA(part=None):
         print(r"Update the pressure$p^{n+1}$ =", pn)
 
 
-        """
-        ######## 3D ###########
-        phi = pn - p
-
-        fig = plt.figure(figsize=(9, 6))
-        ax = fig.add_subplot(111, projection="3d")
-
-        surf = ax.plot_surface(Xp, Yp, phi, cmap="RdBu_r", edgecolor="none", alpha=0.9)
-        ax.contourf(Xp, Yp, phi, zdir="z", offset=np.min(phi) - 0.1 * np.ptp(phi), cmap="RdBu_r", alpha=0.5)
-
-        fig.colorbar(surf, ax=ax, shrink=0.6, pad=0.1, label=r"$\phi$")
-        ax.set_xlabel("x")
-        ax.set_ylabel("y")
-        ax.set_zlabel(r"$\phi$")
-        ax.set_title(r"3D Surface of Poisson Solution $\phi(x, y)$")
-        plt.tight_layout()
-        plt.show()
-        """
-
     def mainA4():
         L = 1
         H = 1
@@ -441,44 +422,9 @@ def mainA(part=None):
         res_max = np.max(np.abs(residual))       
         l2  = np.linalg.norm(residual)  
 
-        ########## Plot ##########
-        # uc = 0.5 * (un[:-1, :] + un[1:, :])
-        # vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
-
-        # fig, axes = plt.subplots(2, 2, figsize=(12, 8), constrained_layout=True)
-
-        # # Poisson solution phi
-        # fig0 = axes[0, 0].pcolormesh(Xp, Yp, phi, cmap="RdBu_r")
-        # fig.colorbar(fig0, ax=axes[0, 0])
-        # axes[0, 0].set_title(r"Poisson Solution $\phi$")
-
         print('########### Residual ###########')
         print(f'Infity-norm: {res_max}\nL2-norm: {l2}\n')
 
-
-        # # Velocity streamlines + magnitude
-        # fig1 = axes[0, 1].pcolormesh(Xp, Yp, np.hypot(uc, vc), cmap="viridis")
-        # axes[0, 1].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1)
-        # fig.colorbar(fig1, ax=axes[0, 1])
-        # axes[0, 1].set_title('Streamlines & Speed')
-        # axes[0, 1].set_xlim(0, L)
-        # axes[0, 1].set_ylim(0, H)
-
-
-        ########### Divergence ##########
-        # vlim = max(np.max(np.abs(div_star)), np.max(np.abs(div_new)))
-
-        # # Divergence before projection
-        # # fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm',vmin=-vlim, vmax=vlim)
-        # fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm')
-        # fig.colorbar(fig2, ax=axes[1, 0])
-        # axes[1, 0].set_title(r'Divergence Before ($\nabla \cdot \mathbf{u}^*$)')
-
-        # # Divergence after projection
-        # # fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm',vmin=-vlim, vmax=vlim)
-        # fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm')
-        # fig.colorbar(fig3, ax=axes[1, 1])
-        # axes[1, 1].set_title(r'Divergence After ($\nabla \cdot \mathbf{u}^{n+1}$)')
 
         print('########### Divergence ###########')
         print(f'Maximum divergence after projection: {np.max(np.abs(div_new))}')
@@ -528,9 +474,124 @@ def mainB(part=None):
 
         
     def mainB2():
-        pass
+        L = 1
+        H = 1
+        N1 = 10
+        N2 = 25
+        N3 = 50
+        rho = 2
+        U = 1
+        problem = 'cavity'
+        nu = 0.004
+        Re = U*L/nu
+        N = [N1, N2, N3]
+        fig, ax = plt.subplots(1,len(N),figsize=(12, 8),constrained_layout=True)
+        for i, _ in enumerate(N):
+
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, _, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
+
+            dt = time_step(u, v, h1, h2, nu, C = 0.5)
+            us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+
+            A = Poisson_matrix(_, _, h1, h2, problem) 
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+            un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+            phi = pn - p
+        
+            ######### Plot ##########
+            uc = 0.5 * (un[:-1, :] + un[1:, :])
+            vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+            vel = np.hypot(uc, vc)
+            strm = ax[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, color = vel.T, density=1.5)
+            fig.colorbar(strm.lines,ax=ax[i], label=r"$|\mathbf{u}|$")
+            ax[i].set_xlim(0,L)
+            ax[i].set_ylim(0,H)
+            ax[i].set_title(f'Streamline with grid N: {_}')
+        plt.show()
+
+
+
     def mainB3():
         pass
+
+    def mainB7():
+        N = 10
+        Re = 250
+        U = 1
+        L = 1
+        H = 1
+        rho = 1
+        tol=1e-5
+        max_steps=20000
+        nu = (U * L) / Re  # Re = U*L/nu -> nu = 0.004 for Re = 250
+
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N, N)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+        p = np.zeros_like(Xp)
+        velocity_BC(u, v, H, U, problem="cavity")
+
+        dt = time_step(u, v, h1, h2, nu, C=0.5)
+        A = Poisson_matrix(N, N, h1, h2, problem="cavity")
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+
+        for step in range(max_steps):
+            us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem="cavity")
+            un, vn, pn, _, _ = projection_step(
+                us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem="cavity"
+            )
+
+            # Steady-state check
+            diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
+            u, v, p = un, vn, pn
+            if diff < tol and step > 100:
+                print(f"Grid {N}x{N} converged in {step} steps (t = {step * dt:.2f})")
+                break
+
+        # Interpolate velocities to cell centers (Xp, Yp)
+        uc = 0.5 * (u[:-1, :] + u[1:, :])
+        vc = 0.5 * (v[:, :-1] + v[:, 1:])
+        speed = np.hypot(uc, vc)
+
+        # Figure (a): Streamlines in a separate figure
+        plt.figure(figsize=(6, 5))
+        plt.streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1.5)
+        plt.xlim(0, L)
+        plt.ylim(0, H)
+        plt.gca().set_aspect("equal")
+        plt.xlabel("x")
+        plt.ylabel("y")
+        plt.title(f"Streamlines (Re = {Re}, Grid {N}x{N})")
+        plt.show()
+
+        # Figure (b): Velocity arrows on speed colormap in a separate figure
+        plt.figure(figsize=(6, 5))
+        pcm = plt.pcolormesh(Xp, Yp, speed, shading="auto", cmap="viridis")
+        plt.colorbar(pcm, label=r"$|\mathbf{u}| = \sqrt{u^2 + v^2}$")
+        stride = max(1, N // 16)  # Thin arrows on fine grids so they remain readable
+        plt.quiver(
+            Xp[::stride, ::stride], Yp[::stride, ::stride],
+            uc[::stride, ::stride], vc[::stride, ::stride],
+            color="white"
+        )
+        plt.xlim(0, L)
+        plt.ylim(0, H)
+        plt.gca().set_aspect("equal")
+        plt.xlabel("x")
+        plt.ylabel("y")
+        plt.title(f"Velocity Field & Magnitude (Re = {Re}, Grid {N}x{N})")
+        plt.show()
+
+        # Run for two grid resolutions:
+        mainB7(N=32, Re=250)
+        mainB7(N=64, Re=250)
+
 
     while True:
         val = str(part)
@@ -546,30 +607,44 @@ def mainC(part=None):
         L = 4
         H = 1
         N1 = 10
-        N2 = 10
+        N2 = 25
+        N3 = 50
         rho = 2
         U = 1
         problem = 'channel'
         nu = 0.01
-        Re = U*L/nu
 
-        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
-        p = np.zeros_like(Xp)
-        u = np.zeros_like(Xu)
-        v = np.zeros_like(Xv)
+        N = [N1, N2, N3]
+        fig, ax = plt.subplots(1,len(N),figsize=(12, 8),constrained_layout=True)
+        for i, _ in enumerate(N):
 
-        dt = time_step(u, v, h1, h2, nu, C = 0.5)
-        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, _, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
 
-        A = Poisson_matrix(N1, N2, h1, h2, problem) 
-        lu_solver = spla.splu(A)
-        solve_poisson = lambda rhs: lu_solver.solve(rhs)
-        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+            dt = time_step(u, v, h1, h2, nu, C = 0.5)
+            us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
 
-        phi = pn - p
+            A = Poisson_matrix(_, _, h1, h2, problem) 
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+            un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
 
-        uc = 0.5 * (un[:-1, :] + un[1:, :])
-        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+            phi = pn - p
+        
+            ######### Plot ##########
+            uc = 0.5 * (un[:-1, :] + un[1:, :])
+            vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+            vel = np.hypot(uc, vc)
+            strm = ax[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, color = vel.T, density=1.5)
+            fig.colorbar(strm.lines,ax=ax[i], label=r"$|\mathbf{u}|$")
+            ax[i].set_xlim(0,L)
+            ax[i].set_ylim(0,H)
+            ax[i].set_title(f'Streamline with grid N: {_}')
+        plt.show()
+
+
     def mainC2():
         pass
     def mainC3():
@@ -577,7 +652,7 @@ def mainC(part=None):
 
     while True:
         val = str(part)
-        func = locals().get(f"mainB{val}")
+        func = locals().get(f"mainC{val}")
         if callable(func):
             func()
         if part is not None:
@@ -623,7 +698,7 @@ def mainD(part=None):
 
     while True:
         val = str(part)
-        func = locals().get(f"mainB{val}")
+        func = locals().get(f"mainD{val}")
         if callable(func):
             func()
         if part is not None:
@@ -631,7 +706,60 @@ def mainD(part=None):
 
 
 
+def appendix():
+    """
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8), constrained_layout=True)
 
+    # Poisson solution phi
+    fig0 = axes[0, 0].pcolormesh(Xp, Yp, phi, cmap="RdBu_r")
+    fig.colorbar(fig0, ax=axes[0, 0])
+    axes[0, 0].set_title(r"Poisson Solution $\phi$")
+
+
+    # Velocity streamlines + magnitude
+    fig1 = axes[0, 1].pcolormesh(Xp, Yp, np.hypot(uc, vc), cmap="viridis")
+    axes[0, 1].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1)
+    fig.colorbar(fig1, ax=axes[0, 1])
+    axes[0, 1].set_title('Streamlines & Speed')
+    axes[0, 1].set_xlim(0, L)
+    axes[0, 1].set_ylim(0, H)
+    
+
+    ########## Divergence ##########
+    vlim = max(np.max(np.abs(div_star)), np.max(np.abs(div_new)))
+
+    # Divergence before projection
+    # fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm',vmin=-vlim, vmax=vlim)
+    fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm')
+    fig.colorbar(fig2, ax=axes[1, 0])
+    axes[1, 0].set_title(r'Divergence Before ($\nabla \cdot \mathbf{u}^*$)')
+
+    # Divergence after projection
+    # fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm',vmin=-vlim, vmax=vlim)
+    fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm')
+    fig.colorbar(fig3, ax=axes[1, 1])
+    axes[1, 1].set_title(r'Divergence After ($\nabla \cdot \mathbf{u}^{n+1}$)')
+    """
+
+
+    ######## 3D ###########
+    """
+    phi = pn - p
+
+    fig = plt.figure(figsize=(9, 6))
+    ax = fig.add_subplot(111, projection="3d")
+
+    surf = ax.plot_surface(Xp, Yp, phi, cmap="RdBu_r", edgecolor="none", alpha=0.9)
+    ax.contourf(Xp, Yp, phi, zdir="z", offset=np.min(phi) - 0.1 * np.ptp(phi), cmap="RdBu_r", alpha=0.5)
+
+    fig.colorbar(surf, ax=ax, shrink=0.6, pad=0.1, label=r"$\phi$")
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    ax.set_zlabel(r"$\phi$")
+    ax.set_title(r"3D Surface of Poisson Solution $\phi(x, y)$")
+    plt.tight_layout()
+    plt.show()
+    """
   
 
 
@@ -640,8 +768,8 @@ def mainD(part=None):
 
 
 if __name__ == "__main__":
-    mainA(4)
-    # mainB(1)
-    # mainC()
+    # mainA(4)
+    # mainB(2)
+    mainC(1)
     # mainD()
 
