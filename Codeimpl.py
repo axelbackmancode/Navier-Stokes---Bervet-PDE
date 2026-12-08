@@ -293,19 +293,19 @@ def mainA(part=None):
         Lu, Lv = laplacian(u, v, ug, vg, h1, h2)
         Cu, Cv = convection(u, v, ug, vg, h1, h2)
 
-        # 3. Verifiera dimensioner
+        # Dimensions
         print('########## Dimensions ##########')
         print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n')
         print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
         print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
 
-        # 4. Verifiera att värdena hamnar på rätt grid-positioner
+        # Grid positions
 
         print('\nDivergence (2*Yp):', np.max(np.abs(DIV - 2.0 * Yp)))
         print('\nPressure gradient px (2):', np.max(np.abs(px - 2.0)))
         print('\nPressure gradient py (3):', np.max(np.abs(py - 3.0)))
 
-        # Inre punkter för u och v (utan randpåverkan från ghost_values)
+        # Inner data forr u and v (without effect from ghost_values)
         Xu_in, Yu_in = Xu[1:-1, :], Yu[1:-1, :]
         Xv_in, Yv_in = Xv[:, 1:-1], Yv[:, 1:-1]
 
@@ -325,7 +325,7 @@ def mainA(part=None):
         N2 = 10
         h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
-        # Bygg matrisen och för-faktorisera med LU-faktorisering 
+        # Building matrix A with LU-factorisation 
         A = Poisson_matrix(N1, N2, h1, h2, problem='cavity')
         lu_solver = spla.splu(A)
         #Using lambda (higher order) function to compute faster:
@@ -351,8 +351,8 @@ def mainA(part=None):
 
 
     def mainA3():
-        L = 1.0
-        H = 1.0
+        L = 1
+        H = 1
         N1 = 10
         N2 = 10
         rho = 2
@@ -388,41 +388,6 @@ def mainA(part=None):
         #3(d)
         print(r"Update the pressure$p^{n+1}$ =", pn)
 
-        uc = 0.5 * (un[:-1, :] + un[1:, :])
-        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
-
-        fig, axes = plt.subplots(2, 2, figsize=(11, 9), constrained_layout=True)
-
-        #  Poisson solution phi
-        fig0 = axes[0, 0].pcolormesh(Xp, Yp, phi, shading="auto", cmap="RdBu_r")
-        fig.colorbar(fig0, ax=axes[0, 0])
-        axes[0, 0].set_title(r"Poisson Solution $\phi$")
-
-        # Velocity streamlines + magnitude
-        # fig1 = axes[0, 1].pcolormesh(Xp, Yp, np.hypot(uc, vc), shading="auto", cmap="viridis")
-        fig1 = axes[0, 1].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1)
-        # fig.colorbar(fig1, ax=axes[0, 1])
-        axes[0, 1].set_title("Streamlines & Speed")
-        axes[0, 1].set_xlim(0, L)
-        axes[0, 1].set_ylim(0, H)
-        
-
-        # Divergence before projection
-        fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, shading="auto", cmap="coolwarm")
-        fig.colorbar(fig2, ax=axes[1, 0])
-        axes[1, 0].set_title(r"Divergence Before ($\nabla \cdot \mathbf{u}^*$)")
-
-        # Divergence after projection (~1e-15)
-        fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, shading="auto", cmap="coolwarm")
-        fig.colorbar(fig3, ax=axes[1, 1])
-        axes[1, 1].set_title(r"Divergence After ($\nabla \cdot \mathbf{u}^{n+1}$)")
-
-        for ax in axes.flat:
-            ax.set_xlabel("x")
-            ax.set_ylabel("y")
-            ax.set_aspect("equal")
-      
-        plt.show()
 
         """
         ######## 3D ###########
@@ -443,7 +408,83 @@ def mainA(part=None):
         plt.show()
         """
 
+    def mainA4():
+        L = 1
+        H = 1
+        N1 = 10
+        N2 = 10
+        rho = 2
+        U = 1.0
+        problem = 'cavity'
+        nu = 0.004
 
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+
+        dt = time_step(u, v, h1, h2, nu, C = 0.5)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+
+        A = Poisson_matrix(N1, N2, h1, h2, problem) 
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+        phi = pn - p
+
+        ########## Residual ##########
+        b = (rho/dt) * div_star
+        rhs = b.flatten(order="F")
+        phi_vec = solve_poisson(rhs)
+        residual = rhs - A @ phi_vec
+        res_max = np.max(np.abs(residual))       
+        l2  = np.linalg.norm(residual)  
+
+        ########## Plot ##########
+        # uc = 0.5 * (un[:-1, :] + un[1:, :])
+        # vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+
+        # fig, axes = plt.subplots(2, 2, figsize=(12, 8), constrained_layout=True)
+
+        # # Poisson solution phi
+        # fig0 = axes[0, 0].pcolormesh(Xp, Yp, phi, cmap="RdBu_r")
+        # fig.colorbar(fig0, ax=axes[0, 0])
+        # axes[0, 0].set_title(r"Poisson Solution $\phi$")
+
+        print('########### Residual ###########')
+        print(f'Infity-norm: {res_max}\nL2-norm: {l2}\n')
+
+
+        # # Velocity streamlines + magnitude
+        # fig1 = axes[0, 1].pcolormesh(Xp, Yp, np.hypot(uc, vc), cmap="viridis")
+        # axes[0, 1].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1)
+        # fig.colorbar(fig1, ax=axes[0, 1])
+        # axes[0, 1].set_title('Streamlines & Speed')
+        # axes[0, 1].set_xlim(0, L)
+        # axes[0, 1].set_ylim(0, H)
+
+
+        ########### Divergence ##########
+        # vlim = max(np.max(np.abs(div_star)), np.max(np.abs(div_new)))
+
+        # # Divergence before projection
+        # # fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm',vmin=-vlim, vmax=vlim)
+        # fig2 = axes[1, 0].pcolormesh(Xp, Yp, div_star, cmap='coolwarm')
+        # fig.colorbar(fig2, ax=axes[1, 0])
+        # axes[1, 0].set_title(r'Divergence Before ($\nabla \cdot \mathbf{u}^*$)')
+
+        # # Divergence after projection
+        # # fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm',vmin=-vlim, vmax=vlim)
+        # fig3 = axes[1, 1].pcolormesh(Xp, Yp, div_new, cmap='coolwarm')
+        # fig.colorbar(fig3, ax=axes[1, 1])
+        # axes[1, 1].set_title(r'Divergence After ($\nabla \cdot \mathbf{u}^{n+1}$)')
+
+        print('########### Divergence ###########')
+        print(f'Maximum divergence after projection: {np.max(np.abs(div_new))}')
+        print(f'Maximum divergence before projection: {np.max(np.abs((div_star)))}\n')
+
+        plt.show()
 
     
     while True:
@@ -456,7 +497,36 @@ def mainA(part=None):
 
 def mainB(part=None):
     def mainB1():
-        pass
+        L = 1
+        H = 1
+        N1 = 10
+        N2 = 10
+        rho = 2
+        U = 1
+        problem = 'cavity'
+        nu = 0.004
+        Re = U*L/nu
+
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+
+        dt = time_step(u, v, h1, h2, nu, C = 0.5)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+
+        A = Poisson_matrix(N1, N2, h1, h2, problem) 
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+        phi = pn - p
+
+        uc = 0.5 * (un[:-1, :] + un[1:, :])
+        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+
+
+        
     def mainB2():
         pass
     def mainB3():
@@ -473,7 +543,33 @@ def mainB(part=None):
 
 def mainC(part=None):
     def mainC1():
-        pass
+        L = 4
+        H = 1
+        N1 = 10
+        N2 = 10
+        rho = 2
+        U = 1
+        problem = 'channel'
+        nu = 0.01
+        Re = U*L/nu
+
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+
+        dt = time_step(u, v, h1, h2, nu, C = 0.5)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+
+        A = Poisson_matrix(N1, N2, h1, h2, problem) 
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+        phi = pn - p
+
+        uc = 0.5 * (un[:-1, :] + un[1:, :])
+        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
     def mainC2():
         pass
     def mainC3():
@@ -490,7 +586,36 @@ def mainC(part=None):
 
 def mainD(part=None):
     def mainD1():
-        pass
+        L = 6
+        H = 1
+        Ls = 1
+        Hs = 0.5
+        N1 = 10
+        N2 = 10
+        rho = 2
+        
+        U = 1
+        problem = 'backward-facing'
+        nu = 0.01
+        Re = Uref*Lref/nu
+
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        p = np.zeros_like(Xp)
+        u = np.zeros_like(Xu)
+        v = np.zeros_like(Xv)
+
+        dt = time_step(u, v, h1, h2, nu, C = 0.5)
+        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+
+        A = Poisson_matrix(N1, N2, h1, h2, problem) 
+        lu_solver = spla.splu(A)
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
+
+        phi = pn - p
+
+        uc = 0.5 * (un[:-1, :] + un[1:, :])
+        vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
     def mainD2():
         pass
     def mainD3():
@@ -515,7 +640,7 @@ def mainD(part=None):
 
 
 if __name__ == "__main__":
-    mainA(3)
+    mainA(4)
     # mainB(1)
     # mainC()
     # mainD()
