@@ -162,6 +162,7 @@ def projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
     N1, N2 = p.shape
     # Divergence before projection
     div_star = divergence(us, vs, h1, h2)
+
     # -------------------------------------------------
     # Solving Poisson equation
     # -------------------------------------------------
@@ -175,6 +176,7 @@ def projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
     phi = solve_poisson(rhs)
     # Convert the solution back to a 2D array
     phi = phi.reshape((N1, N2), order="F")
+
     # -------------------------------------------------
     # Velocity correction
     # -------------------------------------------------
@@ -188,6 +190,7 @@ def projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
         un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
     # Preserve prescribed normal velocities
     velocity_BC(un, vn, H, U, problem, predictor = False)
+
     # -------------------------------------------------
     # Pressure update
     # -------------------------------------------------
@@ -296,7 +299,7 @@ def mainA(part=None):
         print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
         print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
 
-        # 4. Verifiera att värdena hamnar på rätt grid-positioner (jämför med analytiskt facit)
+        # 4. Verifiera att värdena hamnar på rätt grid-positioner
 
         print('\nDivergence (2*Yp):', np.max(np.abs(DIV - 2.0 * Yp)))
         print('\nPressure gradient px (2):', np.max(np.abs(px - 2.0)))
@@ -322,9 +325,10 @@ def mainA(part=None):
         N2 = 10
         h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
-        # Bygg matrisen och för-faktorisera med LU-faktorisering (snabbt!)
+        # Bygg matrisen och för-faktorisera med LU-faktorisering 
         A = Poisson_matrix(N1, N2, h1, h2, problem='cavity')
         lu_solver = spla.splu(A)
+        #Using lambda (higher order) function to compute faster:
         solve_poisson = lambda rhs: lu_solver.solve(rhs)
 
         # Skapa ett slumpmässigt (icke-divergensfritt) hastighetsfält på inre punkter
@@ -342,7 +346,7 @@ def mainA(part=None):
                                                         solve_poisson=solve_poisson, problem='cavity'
         )
 
-        print(f'Divergance before:  {np.max(np.abs(div_star)):.2e}')
+        print(f'Divergence before:  {np.max(np.abs(div_star)):.2e}')
         print(f'Divergence after: {np.max(np.abs(div_new)):.2e}')
 
 
@@ -364,11 +368,15 @@ def mainA(part=None):
         dt = time_step(u, v, h1, h2, nu, C = 0.5)
         us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
         # 3(a)
-        print(f'Intermediat u-star:{np.sum(us)}')
-        print(f'Intermediate v-star: {np.sum(vs)}')
+        print(f'Intermediat u*:{np.sum(us)}')
+        print(f'Intermediate v*: {np.sum(vs)}')
 
         #3(b)
         A = Poisson_matrix(N1, N2, h1, h2, problem) 
+        lu_solver = spla.splu(A)
+        #Using lambda (higher order)function to compute faster:
+        solve_poisson = lambda rhs: lu_solver.solve(rhs)
+        un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem)
     
     while True:
         if part is None:
@@ -411,10 +419,6 @@ def mianB(part=None):
 
 
     
-     
-
-
-
 
 
 
