@@ -176,25 +176,25 @@ def Poisson_matrix(N1, N2, h1, h2, problem, Ls=None, Hs=None):
             if j < N2-1:
                 A[k, k+N1] = ay
                 A[k, k] -= ay
-        # Remove the constant null space for the cavity
-        if problem == "cavity":
-            A[0, :] = 0.0
-            A[0, 0] = 1.0
+    # Remove the constant null space for the cavity
+    if problem == "cavity":
+        A[0, :] = 0.0
+        A[0, 0] = 1.0
 
-        if problem == "backward-facing":
-            i_s = int(round(Ls/h1))
-            j_s = int(round(Hs/h2))
-            for j in range(j_s):
-                 for i in range(i_s):
-                    k = i + N1*j
-                    A[k, :] = 0.0
-                    A[:, k] = 0.0
-                    A[k, k] = 1.0
-                    # Adjust adjacent fluid diagonals (Neumann BC on step walls)
-                    if i + 1 == i_s:
-                        A[k+1, k+1] += ax
-                    if j + 1 == j_s:
-                        A[k+N1, k+N1] += ay
+    if problem == "backward-facing":
+        i_s = int(round(Ls/h1))
+        j_s = int(round(Hs/h2))
+        for j in range(j_s):
+            for i in range(i_s):
+                k = i + N1*j
+                A[k, :] = 0.0
+                A[:, k] = 0.0
+                A[k, k] = 1.0
+                # Adjust adjacent fluid diagonals (Neumann BC on step walls)
+                if i + 1 == i_s:
+                    A[k+1, k+1] += ax
+                if j + 1 == j_s:
+                    A[k+N1, k+N1] += ay
     # convert A to csc format and return it
     return A.tocsc()
 
@@ -234,7 +234,7 @@ def projection_step(us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
         un[-1, :] = us[-1, :] + (2*dt/(rho*h1)) * phi[-1, :]
 
     # Preserve prescribed normal velocities
-    velocity_BC(us, vs, H, U, problem, h1=h1, h2=h2, Ls=Ls, Hs=Hs, predictor=False)
+    velocity_BC(un, vn, H, U, problem, h1=h1, h2=h2, Ls=Ls, Hs=Hs, predictor=False)
     
 
     # -------------------------------------------------
@@ -262,44 +262,6 @@ def time_step(u, v, h1, h2, nu, C = 0.5):
     return dt
 
 
-"""
-def solve_navier_stokes(L, H, N1, N2, T, U, rho, nu, problem="cavity", C=0.5):
-    # 1. Skapa beräkningsnätet
-    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
-    # 2. Initiera hastighets- och tryckfält
-    u = np.zeros(Xu.shape)
-    v = np.zeros(Xv.shape)
-    p = np.zeros(Xp.shape)
-    # Sätt initiala randvillkor (t.ex. inflödesprofilen för "channel")
-    velocity_BC(u, v, H, U, problem, predictor=False)
-    # 3. Bygg och faktorisera Poisson-matrisen EN gång före tidsloopen
-    A = Poisson_matrix(N1, N2, h1, h2, problem)
-    lu = splu(A)
-    solve_poisson = lambda rhs: lu.solve(rhs)
-    # 4. Tidsloop (Chorin's projektionsmetod)
-    t = 0.0
-    step = 0
-    while t < T:
-        dt = time_step(u, v, h1, h2, nu, C=C)
-        # Se till att sista steget landar exakt på sluttiden T
-        if t + dt > T:
-            dt = T - t
-        # Steg A: Prediktorsteg (advektion + diffusion + gammalt tryck)
-        us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
-        # Steg B: Projektionssteg (lös Poisson och gör hastighetsfältet divergensfritt)
-        u, v, p, div_star, div_new = projection_step(
-            us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
-        )
-        t += dt
-        step += 1
-
-        if step % 100 == 0 or t >= T:
-            print(f"Steg {step:4d} | t = {t:.3f} | max|div_new| = {np.max(np.abs(div_new)):.2e}")
-
-    return u, v, p, Xp, Yp, Xu, Yu, Xv, Yv
-
-"""
-
 def conservation_of_mass(L, H, N1, N2):
     
     h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
@@ -313,9 +275,6 @@ def conservation_of_mass(L, H, N1, N2):
     else:
         return print(f'Conservation of mass: {False}')
 
-
-def backwardproblem(L,H,N1,N2):
-    pass
 
 ######################## Main ########################
 def mainA(part=None):
@@ -760,7 +719,7 @@ def mainC(part=None):
             ######### Plot ##########
             uc = 0.5 * (un[:-1, :] + un[1:, :])
             vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
-            vel = np.hypot(uc, vc)
+            vel = np.sqrt(uc**2 + vc**2)
             print(np.max(vel))
             strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1.5)
             ax1[i].set_xlim(0,L)
@@ -832,7 +791,6 @@ def mainD(part=None):
         vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
 
 
-
     def mainD2():
         pass
     def mainD3():
@@ -842,15 +800,17 @@ def mainD(part=None):
         Hs = 0.5
         N1 = 16
         N2 = 32
-        N3 = 64
+        N3 = 128
+        N4 = 256
         rho = 1
         U = 1
         problem = 'backward-facing'
         nu = 0.01
         Re = U*L/nu
         N = [N1, N2, N3]
-        fig1, ax1 = plt.subplots(1,len(N),figsize=(12, 8),constrained_layout=True)
-        fig2, ax2 = plt.subplots(1,len(N),figsize=(12, 8),constrained_layout=True)
+        # N = [N1,N4]
+        fig1, ax1 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
+        fig2, ax2 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
 
         for i, _ in enumerate(N):
 
@@ -869,9 +829,6 @@ def mainD(part=None):
                                                             rho, nu, dt, solve_poisson, 
                                                             problem, Ls=Ls, Hs=Hs)
 
-            phi = pn - p
-
-
             diff = 1.0
             while diff > 1e-5:
                 dt = time_step(u, v, h1, h2, nu, C = 0.5)
@@ -885,8 +842,9 @@ def mainD(part=None):
             ######### Plot ##########
             uc = 0.5 * (un[:-1, :] + un[1:, :])
             vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
-            vel = np.hypot(uc, vc)
-            strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1.5)
+            vel = np.sqrt(uc**2 + vc**2)
+            strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=2)
+            ax1[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
             ax1[i].set_xlim(0,L)
             ax1[i].set_ylim(0,H)
             ax2[i].set_aspect('equal')
@@ -900,6 +858,7 @@ def mainD(part=None):
                 uc[::stride, ::stride], vc[::stride, ::stride],
                 color='white'
             )
+            ax2[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
             ax2[i].set_xlim(0,L)
             ax2[i].set_ylim(0,H)
             ax2[i].set_aspect('equal')
