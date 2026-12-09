@@ -78,11 +78,11 @@ def velocity_BC(u, v, H, U, problem, h1=None, h2=None, Ls=None, Hs=None, predict
 
     elif problem == "backward-facing":
         y = (np.arange(N2) + 0.5) * H / N2
-        inl = y > Hs
+        In = y > Hs
         Hin = H-Hs
         u[0,:] = 0
 
-        u[0,inl] = 4*U*(y[inl]-Hs)/Hin*(1-(y[inl]-Hs)/Hin)
+        u[0,In] = 4*U*(y[In]-Hs)/Hin*(1-(y[In]-Hs)/Hin)
 
         i_s = int(round(Ls / h1))
         j_s = int(round(Hs / h2))
@@ -262,18 +262,17 @@ def time_step(u, v, h1, h2, nu, C = 0.5):
     return dt
 
 
-def conservation_of_mass(L, H, N1, N2):
+def conservation_of_mass(un, vn, h1, h2):
+    DIV = divergence(un, vn, h1, h2)
     
-    h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
-    # p = np.zeros_like(Xp)
-    u = np.zeros_like(Xu)
-    v = np.zeros_like(Xv)
-    DIV = divergence(u, v, h1, h2)
-    mass = np.sum(DIV)*h1*h2
-    if mass == 0:
-        return print(f'Conservation of mass: {True}')
-    else:
-        return print(f'Conservation of mass: {False}')
+    # Nettoflödesfel (Q_out - Q_in)
+    net_mass_flux = np.sum(DIV) * h1 * h2
+    # Största lokala divergensfelet i någon enskild cell
+    max_div = np.max(np.abs(DIV))
+    
+    conserved = (abs(net_mass_flux)) and (max_div)
+    print(f"Net mass flux error: {net_mass_flux:.3e}, max |div|: {max_div:.3e} -> Conserved: {conserved}")
+    return conserved
 
 
 ######################## Main ########################
@@ -326,8 +325,9 @@ def mainA(part=None):
     def mainA2():
         L = 1.0
         H = 1.0
-        N1 = 10
-        N2 = 10
+        N1 = 5
+        N2 = 5
+        N = N1*N2
         h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
 
         # Building matrix A with LU-factorisation 
@@ -350,6 +350,31 @@ def mainA(part=None):
                                                         rho=1.0, nu=0.01, dt=0.01, 
                                                         solve_poisson=solve_poisson, problem='cavity'
         )
+
+        phi = pn - p
+        M = A.toarray()*h1**2
+        fig, ax = plt.subplots(1,2,figsize=(6, 6),constrained_layout=True)
+        ax[0].spy(M)
+
+        ax[0].set_title('Nonzero entries (nnz) of Poission matrix')
+
+        ax[1].imshow(M)
+        for r, c in zip(*np.nonzero(M)):
+            ax[1].text(c,r,f'{M[r,c]:g}',ha='center', va='center',fontsize=6)
+
+        for t in np.arange(N1, N, N1)-0.5:
+            ax[1].axhline(t,color='k', lw=0.6)
+            ax[1].axvline(t, color='k', lw=0.6)
+
+ 
+        ax[1].set_xlim(-0.5, N - 0.5)
+        ax[1].set_ylim(N - 0.5, -0.5)
+        ax[1].set_aspect('equal')
+        ax[1].set_title('Entry values of Poisson matrix')
+        ax[1].set_xticks(np.arange(0, N, N1))
+        ax[1].set_yticks(np.arange(0, N, N1))
+        ax[1].set_xlabel('column $k$')
+        plt.show()
 
         print(f'Divergence before:  {np.max(np.abs(div_star)):.2e}')
         print(f'Divergence after: {np.max(np.abs(div_new)):.2e}')
@@ -397,8 +422,8 @@ def mainA(part=None):
     def mainA4():
         L = 1
         H = 1
-        N1 = 10
-        N2 = 10
+        N1 = 8
+        N2 = 8
         rho = 2
         U = 1.0
         problem = 'cavity'
@@ -676,15 +701,19 @@ def mainB(part=None):
         if part is not None:
             break
 
-
 def mainC(part=None):
+
     def mainC1():
-        L = 4
+        #Done in code below
+        pass
+    
+    def mainC2():
+        L = 6
         H = 1
         N1 = 16
         N2 = 32
-        N3 = 128
-        rho = 2
+        N3 = 64
+        rho = 1
         U = 1
         problem = 'channel'
         nu = 0.01
@@ -695,7 +724,7 @@ def mainC(part=None):
 
         for i, _ in enumerate(N):
 
-            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, _, _)
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, L*_, _)
             p = np.zeros_like(Xp)
             u = np.zeros_like(Xu)
             v = np.zeros_like(Xv)
@@ -703,7 +732,7 @@ def mainC(part=None):
             dt = time_step(u, v, h1, h2, nu, C = 0.5)
             us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
 
-            A = Poisson_matrix(_, _, h1, h2, problem) 
+            A = Poisson_matrix(L*_, _, h1, h2, problem) 
             lu_solver = spla.splu(A)
             solve_poisson = lambda rhs: lu_solver.solve(rhs)
             diff = 1.0
@@ -725,7 +754,7 @@ def mainC(part=None):
             ax1[i].set_xlim(0,L)
             ax1[i].set_ylim(0,H)
             ax2[i].set_aspect('equal')
-            ax1[i].set_title(f'Streamline with grid N: {_}')
+            ax1[i].set_title(f'Streamline with grid N: {L*_}x{_}')
 
             fig = ax2[i].pcolormesh(Xp, Yp, vel, cmap='turbo')
             fig2.colorbar(fig,ax=ax2[i], label=r"$|\mathbf{u}|$")
@@ -743,8 +772,7 @@ def mainC(part=None):
         plt.show()
 
 
-    def mainC2():
-        pass
+
     def mainC3():
         pass
 
@@ -755,7 +783,6 @@ def mainC(part=None):
             func()
         if part is not None:
             break
-
 
 def mainD(part=None):
     def mainD1():
@@ -792,7 +819,77 @@ def mainD(part=None):
 
 
     def mainD2():
-        pass
+        L = 8
+        H = 1
+        Ls = 1
+        Hs = 0.5
+        N1 = 16
+        N2 = 32
+        N3 = 64
+        rho = 1
+        U = 1
+        problem = 'backward-facing'
+        nu = 0.01
+        Re = U*L/nu
+        N = [N1, N2, N3]
+        fig1, ax1 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
+        fig2, ax2 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
+
+        for i, _ in enumerate(N):
+
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, L*_, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
+
+            dt = time_step(u, v, h1, h2, nu, C = 0.5)
+            us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem, Ls=Ls, Hs=Hs)
+
+            A = Poisson_matrix(L*_, _, h1, h2, problem, Ls=Ls, Hs=Hs) 
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+            un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, 
+                                                            rho, nu, dt, solve_poisson, 
+                                                            problem, Ls=Ls, Hs=Hs)
+
+            diff = 1.0
+            while diff > 1e-5:
+                dt = time_step(u, v, h1, h2, nu, C = 0.5)
+                us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem, Ls=Ls, Hs=Hs)
+                un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, 
+                                                                            rho, nu, dt, solve_poisson, 
+                                                                            problem, Ls=Ls, Hs=Hs)
+                diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
+                u, v, p = un, vn, pn
+        
+            ######### Plot ##########
+            uc = 0.5 * (un[:-1, :] + un[1:, :])
+            vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+            vel = np.sqrt(uc**2 + vc**2)
+            strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=2)
+            ax1[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
+            ax1[i].set_xlim(0,L)
+            ax1[i].set_ylim(0,H)
+            ax2[i].set_aspect('equal')
+            ax1[i].set_title(f'Streamline with grid N: {L*_}x{_}')
+
+            fig = ax2[i].pcolormesh(Xp, Yp, vel, cmap='turbo')
+            fig2.colorbar(fig,ax=ax2[i], label=r"$|\mathbf{u}|$")
+            stride = max(1, _ // 16)
+            ax2[i].quiver(
+                Xp[::stride, ::stride], Yp[::stride, ::stride],
+                uc[::stride, ::stride], vc[::stride, ::stride],
+                color='white'
+            )
+            ax2[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
+            ax2[i].set_xlim(0,L)
+            ax2[i].set_ylim(0,H)
+            ax2[i].set_aspect('equal')
+            ax2[i].set_title(f'Velocity with grid N: {L*_}x{_}')
+
+        plt.show()
+
+    
     def mainD3():
         L = 6
         H = 1
@@ -801,16 +898,12 @@ def mainD(part=None):
         N1 = 16
         N2 = 32
         N3 = 128
-        N4 = 256
         rho = 1
         U = 1
         problem = 'backward-facing'
         nu = 0.01
         Re = U*L/nu
         N = [N1, N2, N3]
-        # N = [N1,N4]
-        fig1, ax1 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
-        fig2, ax2 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
 
         for i, _ in enumerate(N):
 
@@ -838,33 +931,38 @@ def mainD(part=None):
                                                                             problem, Ls=Ls, Hs=Hs)
                 diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
                 u, v, p = un, vn, pn
+
+            print(f'\n####### For grid with size: {_} #######')
+            In = np.sum(un[0, :]) * h2
+            print(f'Total inflow: {In}')
+            Out = np.sum(un[-1, :]) * h2
+            print(f'Total outflow: {Out}')
+            Net = np.abs(Out - In)
+            print(f'Net-flow: {Net}')
+
+            print(f'Maximum divergance is: {np.max(np.abs(div_new))}')
+
+            # 3. Reattachment Distance (downstream of step x > Ls)
+            i_s = int(round(Ls / h1))
+            wall = un[i_s:, 0]            # Streamwise velocity in the first cell row above bottom wall (y = h2/2)
+            x_u = np.linspace(Ls, L, un.shape[0] - i_s)
+
+            # Find first sign change from negative (recirculation) to positive (forward flow)
+            sign = np.where((wall[:-1] < 0) & (wall[1:] >= 0))[0]
+            if len(sign) > 0:
+                idx = sign[0]
+                # Linear interpolation between x_u[idx] and x_u[idx + 1] where u_wall == 0
+                xre = x_u[idx] - wall[idx] * (x_u[idx+1] - x_u[idx])/(wall[idx+1] - wall[idx])
+                redi = xre - Ls  
+            else:
+                xre = np.nan
+                redi = np.nan
+            print(f' {xre}')
+            print(f'{redi}\n')
+     
+
+
         
-            ######### Plot ##########
-            uc = 0.5 * (un[:-1, :] + un[1:, :])
-            vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
-            vel = np.sqrt(uc**2 + vc**2)
-            strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=2)
-            ax1[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
-            ax1[i].set_xlim(0,L)
-            ax1[i].set_ylim(0,H)
-            ax2[i].set_aspect('equal')
-            ax1[i].set_title(f'Streamline with grid N: {_}')
-
-            fig = ax2[i].pcolormesh(Xp, Yp, vel, cmap='turbo')
-            fig2.colorbar(fig,ax=ax2[i], label=r"$|\mathbf{u}|$")
-            stride = max(1, _ // 16)
-            ax2[i].quiver(
-                Xp[::stride, ::stride], Yp[::stride, ::stride],
-                uc[::stride, ::stride], vc[::stride, ::stride],
-                color='white'
-            )
-            ax2[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
-            ax2[i].set_xlim(0,L)
-            ax2[i].set_ylim(0,H)
-            ax2[i].set_aspect('equal')
-            ax2[i].set_title(f'Velocity with grid N: {_}')
-
-        plt.show()
         
 
     while True:
@@ -939,8 +1037,9 @@ def appendix():
 
 
 if __name__ == "__main__":
-    # mainA(4)
+    # mainA(2)
+
     # mainB(2)
-    # mainC(1)
-    mainD(3)
+    mainC(1)
+    # mainD(2)
 
