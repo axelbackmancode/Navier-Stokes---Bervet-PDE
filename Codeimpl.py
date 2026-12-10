@@ -280,12 +280,13 @@ def mainA(part=None):
     def mainA1():
         L = 12.0
         H = 4.0
-        N1 = 100
-        N2 = 100
+        N1 = 16
+        N2 = 32
+        N3 = 64
         U = 1.0
         problem = 'cavity'
-        consmass = conservation_of_mass(L, H, N1, N2)
-        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
+        consmass = conservation_of_mass(L, H, N1, N1)
+        h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N1)
 
         p = np.zeros_like(Xp)
         u = np.zeros_like(Xu)
@@ -299,9 +300,9 @@ def mainA(part=None):
 
         # Dimensions
         print('########## Dimensions ##########')
-        print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N2)})\n')
-        print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N2-1)})\n')
-        print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N2)})')
+        print(f'u:\n  Shape: {u.shape} px: {px.shape}, Lu: {Lu.shape}, Cu: {Cu.shape} (expected: {(N1-1, N1)})\n')
+        print(f'v:\n  Shape: {v.shape} py: {py.shape}, Lv: {Lv.shape}, Cv: {Cv.shape} (expected: {(N1, N1-1)})\n')
+        print(f'p:\n  Shape: {p.shape}  div: {DIV.shape} (expected: {(N1, N1)})')
 
         # Grid positions
 
@@ -385,10 +386,10 @@ def mainA(part=None):
         H = 1
         N1 = 10
         N2 = 10
-        rho = 2
+        rho = 1
         U = 1.0
         problem = 'cavity'
-        nu = 1
+        nu = 0.004
 
         h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, N1, N2)
         p = np.zeros_like(Xp)
@@ -508,7 +509,7 @@ def mainB(part=None):
         H = 1
         N1 = 16
         N2 = 32
-        N3 = 128
+        N3 = 64
         rho = 1
         U = 1
         problem = 'cavity'
@@ -524,6 +525,7 @@ def mainB(part=None):
             p = np.zeros_like(Xp)
             u = np.zeros_like(Xu)
             v = np.zeros_like(Xv)
+            velocity_BC(u, v, H, U, problem, h1=h1, h2=h2)
 
             dt = time_step(u, v, h1, h2, nu, C = 0.5)
             us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
@@ -541,8 +543,6 @@ def mainB(part=None):
                 )
                 diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
                 u, v, p = un, vn, pn
-
-            phi = pn - p
         
             ######### Plot ##########
 
@@ -553,7 +553,7 @@ def mainB(part=None):
             ax1[i].set_xlim(0,L)
             ax1[i].set_ylim(0,H)
             ax1[i].set_aspect('equal')
-            ax1[i].set_title(f'Streamline with grid N: {_}')
+            ax1[i].set_title(f'Streamline with grid N: {_}x{_}')
 
             fig = ax2[i].pcolormesh(Xp, Yp, vel, cmap='turbo')
             fig2.colorbar(fig,ax=ax2[i], label=r"$|\mathbf{u}|$")
@@ -566,12 +566,12 @@ def mainB(part=None):
             ax2[i].set_xlim(0,L)
             ax2[i].set_ylim(0,H)
             ax2[i].set_aspect('equal')
-            ax2[i].set_title(f'Velocity with grid N: {_}')
+            ax2[i].set_title(f'Velocity with grid N: {_}x{_}')
 
         plt.show()
 
 
-
+    """
     def mainB3():
         L = 1
         H = 1
@@ -615,8 +615,140 @@ def mainB(part=None):
         plt.plot(N, steads)
         plt.xscale('log')
         plt.show()
+        """
+    def mainB3():
+        L = 1.0
+        H = 1.0
+        rho = 2.0
+        U = 1.0
+        problem = 'cavity'
+        nu = 0.004
+        Re = U * L / nu 
+        N1 = 16
+        N2 = 32
+        N3 = 64
+        N = [N1, N2, N3]
+
+        fig, ax = plt.subplots(1, 2, figsize=(12, 5), constrained_layout=True)
+        for _ in N:
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, _, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
+            velocity_BC(u, v, H, U, problem, h1=h1, h2=h2)
+
+            A = Poisson_matrix(_, _, h1, h2, problem)
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+
+            # Time-march to steady state
+            diff = 1.0
+            its = 0
+            while diff > 1e-5:
+                dt = time_step(u, v, h1, h2, nu, C=0.5)
+                us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+                un, vn, pn, div_star, div_new = projection_step(us, vs, p, h1, h2, H, U, 
+                                                                rho, nu, dt, solve_poisson, problem
+                )
+                diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
+                u, v, p = un, vn, pn
+                its += 1
+
+            print(f"Grid {_}x{_}: in {its} iterations, |div(u)| = {np.max(np.abs(div_new)):.3e}")
+
+            Yc = Yu[_//2, :]
+            Uc = un[_//2, :]
+
+            Xc = Xv[:, _//2]
+            Vc = vn[:, _//2]
+
+            ax[0].plot(Uc, Yc, label=f'Grid: {_}x{_}')
+            ax[1].plot(Xc, Vc, label=f'Grid: {_}x{_}')
+
+        ax[0].set_xlabel('$u(0.5, y)$')
+        ax[0].set_ylabel('$y$')
+        ax[0].set_title(f'Vertical Profile (Re = {Re:.0f})')
+        ax[0].grid(True)
+        ax[0].legend()
+
+        ax[1].set_xlabel('$x$')
+        ax[1].set_ylabel('$v(x, 0.5)$')
+        ax[1].set_title(f'Horisontal Profile  (Re = {Re:.0f})')
+        ax[1].grid(True)
+        ax[1].legend()
+
+        plt.show()
 
 
+
+    def mainB9():
+        L = 1
+        H = 1
+        N1 = 16
+        N2 = 32
+        N3 = 64
+        rho = 1
+        U = 1
+        problem = 'cavity'
+        nu = 0.004
+        Re = U * L / nu
+        N = [N1, N2, N3]
+
+        fig1, ax1 = plt.subplots(1, len(N), figsize=(14, 5), constrained_layout=True)
+        fig2, ax2 = plt.subplots(
+            1, len(N), figsize=(15, 5),
+            subplot_kw={'projection': '3d'},
+            constrained_layout=True
+        )
+
+        for i, _ in enumerate(N):
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, _, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
+            velocity_BC(u, v, H, U, problem, h1=h1, h2=h2)
+
+            A = Poisson_matrix(_, _, h1, h2, problem)
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+
+            diff = 1.0
+            while diff > 1e-5:
+                dt = time_step(u, v, h1, h2, nu, C=0.5)
+                us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
+                un, vn, pn, div_star, div_new = projection_step(
+                    us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem
+                )
+                diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
+                u, v, p = un, vn, pn
+
+            ######### Plot ##########
+            uc = 0.5 * (u[:-1, :] + u[1:, :])
+            vc = 0.5 * (v[:, :-1] + v[:, 1:])
+            vel = np.sqrt(uc**2 + vc**2)
+
+            # 2D Streamlines
+            ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=2)
+            ax1[i].set_xlim(0, L)
+            ax1[i].set_ylim(0, H)
+            ax1[i].set_aspect('equal')
+            ax1[i].set_title(f'Streamlines ({_}x{_})')
+
+            # 3D Surface where Z = |u|
+            surf = ax2[i].plot_surface(
+                Xp, Yp, vel, cmap='turbo', edgecolor='none', antialiased=True
+            )
+            fig2.colorbar(surf, ax=ax2[i], shrink=0.6, pad=0.1, label=r"$|\mathbf{u}|$")
+            ax2[i].set_xlim(0, L)
+            ax2[i].set_ylim(0, H)
+            ax2[i].set_zlim(0, U)
+            ax2[i].set_xlabel('$x$')
+            ax2[i].set_ylabel('$y$')
+            ax2[i].set_zlabel(r'$|\mathbf{u}|$')
+            ax2[i].view_init(elev=30, azim=-125)
+            ax2[i].set_title(f'3D Velocity ({_}x{_})')
+
+        plt.show()
 
 
     def mainB7():
@@ -704,11 +836,11 @@ def mainB(part=None):
 def mainC(part=None):
 
     def mainC1():
-        #Done in code below
+        #Matematically in Latex
         pass
-    
+
     def mainC2():
-        L = 6
+        L = 4
         H = 1
         N1 = 16
         N2 = 32
@@ -721,6 +853,10 @@ def mainC(part=None):
         N = [N1, N2, N3]
         fig1, ax1 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
         fig2, ax2 = plt.subplots(len(N),1,figsize=(12, 8),constrained_layout=True)
+        fig3, ax3 = plt.subplots(1,len(N), figsize=(12,8),constrained_layout=True)
+        loc = [0.25*L, 0.5*L, 0.75*L]
+        l2 = []
+        linf= []
 
         for i, _ in enumerate(N):
 
@@ -728,6 +864,7 @@ def mainC(part=None):
             p = np.zeros_like(Xp)
             u = np.zeros_like(Xu)
             v = np.zeros_like(Xv)
+            velocity_BC(u, v, H, U, problem, h1=h1, h2=h2)
 
             dt = time_step(u, v, h1, h2, nu, C = 0.5)
             us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem)
@@ -744,12 +881,51 @@ def mainC(part=None):
                 )
                 diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
                 u, v, p = un, vn, pn
+
+
+            ########## Poiseuille Profile & Error Norms ##########
+            yj = Yu[0, :]
+            uex = 4 * U * (yj / H) * (1 - yj / H)  
+
+            ########## Global discrete L2 and L_inf ##########
+            Uex= 4 * U * (Yu / H) * (1 - Yu / H)
+            efield = np.abs(un - Uex)
+            el2 = np.sqrt(np.sum(efield**2) * h1 * h2)
+            elinf = np.max(efield)
+            l2.append(el2)
+            linf.append(elinf)
+
+            ########## Mass Conservation ##########
+            Qin = np.sum(un[0, :]) * h2
+            Qout = np.sum(un[-1, :]) * h2
+            netflux = np.abs(Qout - Qin)
+            maxdiv = np.max(np.abs(div_new))
+
+            print(f"\n####### Grid {L*_}x{_} #######\nStepsize={h2:.4f}\nL2 error={el2:.3e}\nMax error={elinf:.3e}"
+                  f"\nInflow={Qin:.6f}\nOutflow={Qout:.6f}\nNet-flux={netflux:.3e}\nMax|div|={maxdiv:.3e}")
+
+            
+
+            ########## Plot Cross-Sections ##########
+            for j, pos in enumerate(loc):
+                idx = int(round(pos / h1))
+                ax3[j].plot(un[idx, :], yj, marker='o', label=f'{L*_}x{_}')
+
+                if i == len(N) - 1:
+                    ax3[j].plot(4.0 * U * (yj / H) * (1.0 - yj / H), yj,'--', label='Poiseuille')
+                    ax3[j].set_title(f'Cross-section $x = {pos}$')
+                    ax3[j].set_xlabel('$u(x, y)$')
+                    ax3[j].set_ylabel('$y$')
+                    ax3[j].grid(True)
+                    ax3[j].legend()
+
+
         
             ######### Plot ##########
             uc = 0.5 * (un[:-1, :] + un[1:, :])
             vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
             vel = np.sqrt(uc**2 + vc**2)
-            print(np.max(vel))
+            print(f'Maximum velocity: {np.max(vel)}\n')
             strm = ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=1.5)
             ax1[i].set_xlim(0,L)
             ax1[i].set_ylim(0,H)
@@ -888,6 +1064,87 @@ def mainD(part=None):
             ax2[i].set_title(f'Velocity with grid N: {L*_}x{_}')
 
         plt.show()
+
+
+    def mainD7():
+        L = 6
+        H = 1
+        Ls = 1
+        Hs = 0.5
+        N1 = 16
+        N2 = 32
+        N3 = 64
+        rho = 1
+        U = 1
+        problem = 'backward-facing'
+        nu = 0.01
+        Re = U * L / nu
+        N = [N1, N2, N3]
+     
+
+        fig1, ax1 = plt.subplots(len(N), 1, figsize=(12, 8), constrained_layout=True)
+        fig2, ax2 = plt.subplots(1, 
+            len(N), figsize=(12, 12),
+            subplot_kw={'projection': '3d'},
+            constrained_layout=True
+        )
+
+        for i, _ in enumerate(N):
+            h1, h2, Xp, Yp, Xu, Yu, Xv, Yv = MAC_grid(L, H, L * _, _)
+            p = np.zeros_like(Xp)
+            u = np.zeros_like(Xu)
+            v = np.zeros_like(Xv)
+            velocity_BC(u, v, H, U, problem, h1=h1, h2=h2, Ls=Ls, Hs=Hs)
+
+            A = Poisson_matrix(L * _, _, h1, h2, problem, Ls=Ls, Hs=Hs)
+            lu_solver = spla.splu(A)
+            solve_poisson = lambda rhs: lu_solver.solve(rhs)
+
+            diff = 1.0
+            while diff > 1e-5:
+                dt = time_step(u, v, h1, h2, nu, C=0.5)
+                us, vs = prediction_step(u, v, p, h1, h2, H, U, rho, nu, dt, problem, Ls=Ls, Hs=Hs)
+                un, vn, pn, div_star, div_new = projection_step(
+                    us, vs, p, h1, h2, H, U, rho, nu, dt, solve_poisson, problem, Ls=Ls, Hs=Hs
+                )
+                diff = max(np.max(np.abs(un - u)), np.max(np.abs(vn - v))) / dt
+                u, v, p = un, vn, pn
+
+            ######### Plot ##########
+            uc = 0.5 * (un[:-1, :] + un[1:, :])
+            vc = 0.5 * (vn[:, :-1] + vn[:, 1:])
+            vel = np.sqrt(uc**2 + vc**2)
+
+            # 2D Streamlines
+            ax1[i].streamplot(Xp.T, Yp.T, uc.T, vc.T, density=2)
+            ax1[i].add_patch(Patch.Rectangle((0, 0), Ls, Hs, facecolor='white', edgecolor='black', zorder=10))
+            ax1[i].set_xlim(0, L)
+            ax1[i].set_ylim(0, H)
+            ax1[i].set_aspect('equal')
+            ax1[i].set_title(f'Streamline with grid N: {L * _}x{_}')
+
+            # Mask solid step with NaN so the 3D surface cuts cleanly around the step
+            vel_3d = vel.copy()
+            step_mask = (Xp <= Ls) & (Yp <= Hs)
+            vel_3d[step_mask] = np.nan
+
+            # 3D Surface where Z = |u|
+            surf = ax2[i].plot_surface(
+                Xp, Yp, vel_3d, cmap='turbo', edgecolor='none', antialiased=True
+            )
+            fig2.colorbar(surf, ax=ax2[i], shrink=0.6, pad=0.08, label=r"$|\mathbf{u}|$")
+            ax2[i].set_xlim(0, L)
+            ax2[i].set_ylim(0, H)
+            ax2[i].set_zlim(0, U)
+            ax2[i].set_xlabel('$x$')
+            ax2[i].set_ylabel('$y$')
+            ax2[i].set_zlabel(r'$|\mathbf{u}|$')
+            ax2[i].set_box_aspect((L, 2 * H, 1.5))  # Stretches x-axis so the 8x1 channel isn't squished
+            ax2[i].view_init(elev=28, azim=-115)
+            ax2[i].set_title(f'3D Velocity with grid N: {L * _}x{_}')
+
+        plt.show()
+
 
     
     def mainD3():
@@ -1037,9 +1294,9 @@ def appendix():
 
 
 if __name__ == "__main__":
-    # mainA(2)
+    # mainA(3)
 
-    # mainB(2)
-    mainC(1)
-    # mainD(2)
+    # mainB(9)
+    mainC(2)
+    # mainD(7)
 
